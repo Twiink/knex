@@ -50,6 +50,39 @@ describe('better-sqlite3 unit tests', () => {
     });
   });
 
+  it('rolls back a SQLite transaction after COMMIT fails', async () => {
+    const knexInstance = knex({
+      client: 'better-sqlite3',
+      useNullAsDefault: true,
+      connection: { filename: ':memory:' },
+    });
+
+    await knexInstance.raw('pragma foreign_keys = on');
+    await knexInstance.schema.createTable('parent', (table) => {
+      table.integer('id').primary();
+    });
+    await knexInstance.raw(
+      'create table child (id integer primary key, parent_id integer references parent(id) deferrable initially deferred)'
+    );
+
+    let error;
+    try {
+      await knexInstance.transaction(async (trx) => {
+        await trx('child').insert({ id: 1, parent_id: 999 });
+      });
+    } catch (err) {
+      error = err;
+    }
+    expect(error).to.not.equal(undefined);
+    expect(error.message).to.contain('FOREIGN KEY constraint failed');
+
+    await knexInstance.transaction(async (trx) => {
+      await trx('parent').insert({ id: 1 });
+    });
+
+    await knexInstance.destroy();
+  });
+
   describe('readonly', () => {
     const dbPath = path.resolve(__dirname, '../test.sqlite3');
 
